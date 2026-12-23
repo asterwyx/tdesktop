@@ -1310,8 +1310,8 @@ packs, the fixture and the seams they use need no change for it.
   POST_BUILD step of Telegram's Xcode target call, the Mac App Store
   build's included. Each helper form has its file: the helper
   `TelegramWidgetHelperDirect.entitlements`, the Mac App Store service
-  `TelegramWidgetHelper.entitlements`. For a certificate identity it
-  first checks each staged form, before it signs anything with that
+  `TelegramWidgetHelper.entitlements`. For a certificate identity a full
+  signing first checks each staged form, before it signs anything with that
   identity (`widget_helper_identity.check_staged()`): each slice's
   entitlements must equal the form's file, so a staged extra grant
   fails with `macOS signing failed: <path>: the <arch> slice's
@@ -1322,8 +1322,8 @@ packs, the fixture and the seams they use need no change for it.
   helper form with that identity, the hardened runtime, its preserved
   identifier (`--preserve-metadata=identifier`) and its form's file as
   `--entitlements`; an ad hoc identity leaves the helper as built.
-  After that last helper write every signing, nested-only and full, ad
-  hoc included, checks each staged form (`check_helpers()`, through
+  After that last helper write every full signing, ad hoc included,
+  checks each staged form (`check_helpers()`, through
   `widget_helper_identity.check()`): each slice needs the `runtime` flag
   and exactly its form's entitlements, under a certificate or an ad hoc
   signature, and then the form's own `codesign --verify
@@ -1353,18 +1353,20 @@ packs, the fixture and the seams they use need no change for it.
   executable name with `<plist> has no valid CFBundleExecutable` and a
   missing entry with Python's `No such file or directory` error, before
   any signature is read or written; links elsewhere in the app stay
-  allowed. Each other file of the service bundle must then resolve
-  inside the checked bundle: a link out of it fails with `macOS signing
-  failed: <path> resolves outside <bundle>`. A full signing
+  allowed. In each check every other file of the service bundle must
+  then resolve inside the checked bundle: a link out of it fails with
+  `macOS signing failed: <path> resolves outside <bundle>`. A full signing
   (`build.sh`'s, the canary's signed loop, `build_mac.py`'s Debug app)
   then signs the app without `--deep` and
   ends with its `codesign --verify --deep --strict`, which alone would
   pass another entitlement set: the app's seal records nested code by
   its designated requirement, not its CDHash, so a same-team re-sign
   with other entitlements keeps the app valid. The Xcode POST_BUILD
-  (`--xcode`) signs and checks only the nested code when Xcode allows
-  code signing, and Xcode signs the app after it; otherwise it leaves
-  the nested code as built and checks nothing. `sign_mac.py --check
+  (`--xcode`) only signs the nested code when Xcode allows code
+  signing, and Xcode signs the app after it; otherwise it leaves the
+  nested code as built. It reads each present form's path as above but
+  checks no helper signature, neither before nor after signing.
+  `sign_mac.py --check
   <bundle>` runs only the final check and signs nothing, and
   `sign_mac.py --check-layout <bundle>` only the reading of each present
   form's path above, with its errors, and reads no signature. `build.sh`
@@ -1724,16 +1726,16 @@ packs, the fixture and the seams they use need no change for it.
   runtime; `build_mac.py`'s Store Debug signs the dylib ad hoc and calls
   `sign_mac.sign(bundle, '-')`; the Xcode Store target runs the same
   `sign_mac.py --xcode` POST_BUILD as other Xcode builds, without
-  `--deep`. Each of these, the Xcode one when Xcode allows code signing,
-  runs `sign_mac.sign()`'s check of the service against
+  `--deep`. Each of these but the Xcode one runs `sign_mac.sign()`'s
+  check of the service against
   `TelegramWidgetHelper.entitlements`, with its own strict verify,
   after the service's last signature; `build.sh`'s and
   `build_mac.py`'s lines then sign the app and end with its `codesign
   --verify --deep --strict` (**The shared helper** above), so
   `build.sh`'s `productbuild` packages only a service that passed both.
-  The Xcode POST_BUILD signs and checks only the nested code, and Xcode
-  signs the app after it without a deep strict verify, so verify an
-  Xcode product's app with `codesign --verify --deep --strict`
+  The Xcode POST_BUILD only signs the nested code, and Xcode signs the
+  app after it without a deep strict verify, so check an Xcode product
+  with `sign_mac.py --check` and `codesign --verify --deep --strict`
   yourself. `codesign --force
   --deep` keeps the service's identifier and gives it that command's
   entitlements: with
