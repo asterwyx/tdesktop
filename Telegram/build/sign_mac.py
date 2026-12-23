@@ -67,21 +67,22 @@ def codesign(identity, path, entitlements=None, timestamp=None, runtime=False, k
     subprocess.run([str(part) for part in command], check=True)
 
 
-def sign(bundle, identity, entitlements=None, timestamp=None, runtime=False, keychain=None, nested_only=False):
+def sign(bundle, identity, entitlements=None, timestamp=None, runtime=False, keychain=None, xcode=False):
     present = widget_helpers(bundle)
     for helper in present:
         check_layout(bundle, helper)
     certified = present if identity != '-' else []
-    for helper in certified:
-        check_helper(bundle, helper, widget_helper_identity.check_staged)
+    if not xcode:
+        for helper in certified:
+            check_helper(bundle, helper, widget_helper_identity.check_staged)
     for path in nested_code(bundle):
         codesign(identity, path, entitlements, timestamp, runtime, keychain)
     for helper in certified:
         codesign(identity, bundle / helper, HELPER_ENTITLEMENTS[helper], timestamp, True, keychain,
             extra=['--preserve-metadata=identifier'])
-    check_helpers(bundle)
-    if nested_only:
+    if xcode:
         return
+    check_helpers(bundle)
     codesign(identity, bundle, entitlements, timestamp, runtime, keychain)
     subprocess.run(['codesign', '--verify', '--deep', '--strict', str(bundle)], check=True)
 
@@ -175,7 +176,7 @@ def main():
     identity = os.environ.get('EXPANDED_CODE_SIGN_IDENTITY')
     if not identity:
         raise RuntimeError('Xcode allows code signing but provides no EXPANDED_CODE_SIGN_IDENTITY.')
-    sign(args.bundle, identity, args.entitlements, False, args.runtime, args.keychain, nested_only=True)
+    sign(args.bundle, identity, args.entitlements, False, args.runtime, args.keychain, xcode=True)
 
 
 if __name__ == '__main__':
