@@ -1111,27 +1111,25 @@ packs, the fixture and the seams they use need no change for it.
   other non-store macOS build: the helper links no Qt, so the external Qt
   of the packaged workflow (Homebrew's) never reaches it; like any macOS
   build without a special target it starts that helper unchecked
-  (**The shared helper** below). Every Linux build
-  defines the helper. A package-managed build, one with no special target
-  (distributions, Snap and Flathub), installs it into
-  `${CMAKE_INSTALL_LIBEXECDIR}/TelegramDesktop/` and builds it at the same
-  place relative to its built binary (`../libexec/TelegramDesktop/` with
-  the default directories); every other build, the official tarball's
-  (with the special target `linux`) and the Docker development builds
-  included, puts it into `TelegramHelpers/` next to the binary, and its
-  install rule into `${CMAKE_INSTALL_BINDIR}/TelegramHelpers/` (**The
-  shared helper** below). The release scripts,
-  `Telegram/build/docker/build.sh` and
-  `Telegram/build/build.sh`, carry `TelegramHelpers/TelegramWidgetHelper`
-  as the build left it into the tarball and its v2 update package, and
-  the canary workflow's Linux job into its update and its portable
-  archive ([Verification](#verification)): outside Debug the helper
-  target of a build in that layout has already stripped the file in its
-  own POST_BUILD (`CMAKE_STRIP`, a full strip) before its digest was
-  generated, and the scripts run neither `strip` nor `minidebug.sh` on
-  it. An update creates a missing `TelegramHelpers/` with mode 0755, the
-  umask applied, as the Linux Updater does for every install folder it
-  adds, and replaces the file; whoever repackages the official tarball
+  (**The shared helper** below). Every Linux build defines the helper. A
+  package-managed build, one with no special target (distributions, Snap
+  and Flathub), installs it into
+  `${CMAKE_INSTALL_LIBEXECDIR}/TelegramDesktop/`; the install rule of a
+  build with a special target (the official tarball's, `linux`) puts it
+  into `${CMAKE_INSTALL_BINDIR}/TelegramHelpers/`. In the build
+  tree every build puts it into `TelegramHelpers/` next to the binary
+  (**The shared helper** below). The release scripts,
+  `Telegram/build/docker/build.sh` and `Telegram/build/build.sh`, carry
+  `TelegramHelpers/TelegramWidgetHelper` as the build left it into the
+  tarball and its v2 update package, and the canary workflow's Linux job
+  into its update and its portable archive
+  ([Verification](#verification)): outside Debug the helper target of a
+  build in that layout has already stripped the file in its own POST_BUILD
+  (`CMAKE_STRIP`, a full strip) before its digest was generated, and the
+  scripts run neither `strip` nor `minidebug.sh` on it. An
+  update creates a missing `TelegramHelpers/` with mode 0755, the umask
+  applied, as the Linux Updater does for every install folder it adds, and
+  replaces the file; whoever repackages the official tarball
   must keep that file, unchanged, next to the binary. A Telegram that
   keeps running from the same install while another instance installs an
   update, with another working folder or as another user of a shared
@@ -1491,18 +1489,20 @@ packs, the fixture and the seams they use need no change for it.
   `libstdc++.so.6` and `libgcc_s.so.1`. Its file is
   `TelegramHelpers/TelegramWidgetHelper` next to the client's binary
   (`out/Debug/TelegramHelpers/TelegramWidgetHelper` in the Docker
-  tree, the tarball layout) or, in a package-managed build,
+  tree, the tarball layout) or, in an installed package-managed build,
   `<libexecdir>/TelegramDesktop/TelegramWidgetHelper`
   (`/usr/libexec/TelegramDesktop/` with the prefix `/usr`,
   `/app/libexec/TelegramDesktop/` inside Flatpak,
   `$SNAP/usr/libexec/TelegramDesktop/` in the Snap). The client finds it
   as `cExeDir()`, the canonical directory of its own binary that it
-  resolved once at start from `/proc/<pid>/exe`, joined with the relative
-  path CMake fixed at configure time (`TDESKTOP_WIDGET_HELPER_PATH`, a
-  definition on `widget_helper_linux.cpp` only:
-  `TelegramHelpers/TelegramWidgetHelper`, or the path from the bindir to
-  the libexec folder, `../libexec/TelegramDesktop/TelegramWidgetHelper`
-  with the default directories) and cleaned lexically (`QDir::cleanPath`).
+  resolved once at start from `/proc/<pid>/exe`, joined with
+  `TelegramHelpers/TelegramWidgetHelper` or, only in a package-managed
+  build and only when no file exists there, with the path from the bindir
+  to the libexec folder that CMake fixed at configure time
+  (`TDESKTOP_WIDGET_HELPER_FALLBACK_PATH`, a definition on
+  `widget_helper_linux.cpp` only,
+  `../libexec/TelegramDesktop/TelegramWidgetHelper` with the default
+  directories), and cleaned lexically (`QDir::cleanPath`).
   So a binary started through a symlink or renamed, as the Snap's
   `telegram-desktop` is, finds it. The path does not follow a folder
   moved under a running Telegram: from a moved tarball folder that
