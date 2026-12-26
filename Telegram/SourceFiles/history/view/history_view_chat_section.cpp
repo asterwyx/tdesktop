@@ -93,6 +93,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/iv_rich_page.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "mainwidget.h"
 #include "main/main_session_settings.h"
 #include "media/player/media_player_instance.h"
 #include "menu/menu_timecode_action.h"
@@ -111,7 +112,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/controls/swipe_handler.h"
 #include "ui/effects/message_sending_animation_controller.h"
 #include "ui/effects/message_sending_text_flight.h"
+#include "ui/image/image_prepare.h"
 #include "ui/layers/generic_box.h"
+#include "ui/style/style_core.h"
 #include "ui/text/format_values.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/buttons.h"
@@ -135,6 +138,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_window.h"
 
 #include <QtGui/QPainter>
+#include <QtGui/QLinearGradient>
+#include <QtGui/QPainterPath>
 #include <limits>
 #include <QtCore/QMimeData>
 
@@ -150,6 +155,45 @@ enum class SendPermission {
 constexpr auto kShowMembersDropdownTimeoutMs = 300;
 constexpr auto kScrollToVoiceAfterScrolledMs = crl::time(1000);
 constexpr auto kPsaAboutPrefix = "cloud_lng_about_psa_";
+constexpr auto kGlassBlurRadius = 20;
+constexpr auto kGlassSaturation = 1.8f;
+constexpr auto kTopBarGlassRadius = 16;
+constexpr auto kComposerGlassRadius = 18;
+
+void ApplyGlassSaturation(QImage &image, float saturation) {
+	if (image.format() != QImage::Format_ARGB32_Premultiplied) {
+		return;
+	}
+	const auto width = image.width();
+	const auto height = image.height();
+	for (auto y = 0; y != height; ++y) {
+		const auto line = reinterpret_cast<QRgb*>(image.scanLine(y));
+		for (auto x = 0; x != width; ++x) {
+			const auto color = line[x];
+			const auto alpha = qAlpha(color);
+			if (!alpha) {
+				continue;
+			}
+			const auto red = int(qRed(color)) * 255 / alpha;
+			const auto green = int(qGreen(color)) * 255 / alpha;
+			const auto blue = int(qBlue(color)) * 255 / alpha;
+			const auto luma = (red * 54 + green * 183 + blue * 19) >> 8;
+			const auto adjust = [&](int value) {
+				const auto mixed = luma
+					+ int((value - luma) * saturation);
+				return std::clamp(mixed, 0, 255);
+			};
+			const auto r = adjust(red);
+			const auto g = adjust(green);
+			const auto b = adjust(blue);
+			line[x] = qRgba(
+				r * alpha / 255,
+				g * alpha / 255,
+				b * alpha / 255,
+				alpha);
+		}
+	}
+}
 
 [[nodiscard]] bool CanSendResolved(
 		not_null<PeerData*> peer,
@@ -420,6 +464,18 @@ ChatWidget::ChatWidget(
 				&& !_keyboard->isHidden()
 				&& _keyboard->moderateKeyActivate(key, context);
 		},
+		.paintBackground = [=](QPainter &p, QRect full, QRect clip) {
+			const auto origin = QPoint(0, _composeControlsTop);
+			p.save();
+			p.translate(-origin);
+			paintLiquidGlass(
+				p,
+				full.translated(origin),
+				clip.translated(origin),
+				st::historyComposeAreaBg->c,
+				kComposerGlassRadius);
+			p.restore();
+		},
 		.suggestPostToggleShown = _suggestPostToggleShown.value(),
 		.suggestPostToggleActive = _suggestPostToggleActive.value(),
 		.botKeyboardShownToggleShown
@@ -454,7 +510,8 @@ ChatWidget::ChatWidget(
 		return _inner
 			&& _inner->loadedAtBottomKnown()
 			&& _inner->loadedAtBottom();
-	}))
+	},
+	[=] { return composerOverlayHeight(); }))
 , _cornerButtons(
 		_scroll.get(),
 		controller->chatStyle(),
@@ -490,6 +547,19 @@ ChatWidget::ChatWidget(
 	_topBar->move(0, 0);
 	_topBar->resizeToWidth(width());
 	_topBar->show();
+	_topBar->setBackgroundPainter([=](QPainter &p, QRect clip) {
+		const auto origin = _topBar->pos();
+		p.save();
+		p.translate(-origin);
+		paintLiquidGlass(
+			p,
+			QRect(QPoint(0, 0), QSize(_topBar->width(), st::topBarHeight))
+				.translated(origin),
+			clip.translated(origin),
+			st::topBarBg->c,
+			kTopBarGlassRadius);
+		p.restore();
+	});
 
 	_topBar->deleteSelectionRequest(
 	) | rpl::on_next([=] {
@@ -531,6 +601,11 @@ ChatWidget::ChatWidget(
 		static_cast<ListDelegate*>(this)));
 	_bottom->setChannelBarVisit(_inner.data());
 	_inner->lower();
+	_inner->events() | rpl::on_next([=](not_null<QEvent*> e) {
+		if (!_capturingGlass && e->type() == QEvent::Paint) {
+			updateGlassOverlays();
+		}
+	}, _inner->lifetime());
 	_topControls = std::make_unique<TopControls>(
 		this,
 		TopControlsDescriptor{
@@ -567,7 +642,6 @@ ChatWidget::ChatWidget(
 				return _inner->prepareClickHandlerContext(itemId);
 			},
 		});
-	_scroll->move(0, _topBar->height());
 	_scroll->show();
 	_scroll->setOverscrollBg(QColor(0, 0, 0, 0));
 	_scroll->setOverscrollEdges([=] {
@@ -3939,6 +4013,9 @@ void ChatWidget::applySuggestOptions(
 		suggest,
 		suggestMode);
 	_suggestOptions->updates() | rpl::on_next([=] {
+		if (_suggestGlass) {
+			_suggestGlass->update();
+		}
 		update();
 		_composeControls->saveFieldToHistoryLocalDraft();
 		refreshTopBarActiveChat();
@@ -4890,8 +4967,10 @@ void ChatWidget::updateControlsGeometry() {
 		_bottom->setGeometry(0, bottom - bottomHeight, width(), bottomHeight);
 		bottom -= bottomHeight;
 	}
+	auto scrollBottom = bottom;
 	if (isChoosingTheme()) {
 		bottom -= _chooseTheme->height();
+		scrollBottom = bottom;
 	} else {
 		const auto maxFieldHeight = computeMaxFieldHeightForKeyboard(
 			top,
@@ -4918,6 +4997,7 @@ void ChatWidget::updateControlsGeometry() {
 				contentWidth,
 				kbHeight);
 			bottom -= kbHeight;
+			scrollBottom = bottom;
 		} else {
 			_composeControls->setFieldMaxHeight(
 				st::historyComposeFieldMaxHeight);
@@ -4927,22 +5007,28 @@ void ChatWidget::updateControlsGeometry() {
 		}
 	}
 	const auto composeTop = bottom;
-	if (_suggestOptions) {
-		bottom -= st::historyReplyHeight;
-	}
-	bottom -= tabsBottomSkip;
 
-	const auto scrollHeight = bottom - top;
+	const auto scrollHeight = std::max(
+		0,
+		scrollBottom - tabsBottomSkip);
 	const auto scrollSize = QSize(innerWidth, scrollHeight);
 	// A resize may show a top bar and nest a relayout that must win.
 	_composeControls->move(0, composeTop);
 	_composeControlsTop = composeTop;
-	_scroll->move(tabsLeftSkip, top);
+	if (_scroll->y() != 0 || _scroll->x() != tabsLeftSkip) {
+		_scroll->move(tabsLeftSkip, 0);
+	}
 	if (_scroll->size() != scrollSize) {
 		_skipScrollEvent = true;
 		_scroll->resize(scrollSize);
 		_inner->resizeToWidth(scrollSize.width(), _scroll->height());
 		_skipScrollEvent = false;
+	}
+	const auto composerPadding = composerOverlayHeight();
+	const auto listPadding = top + composerPadding;
+	if (listPadding != _lastListPadding) {
+		_lastListPadding = listPadding;
+		_inner->updateSize();
 	}
 	if (!_scroll->isHidden()) {
 		if (!_inner->keepsPosition()) {
@@ -4971,6 +5057,45 @@ void ChatWidget::updateControlsGeometry() {
 		updateSubsectionTabsGeometry();
 	}
 
+	if (_suggestOptions && !animatingShow()) {
+		const auto bar = suggestOptionsBarRect();
+		if (!bar.isEmpty()) {
+			if (!_suggestGlass) {
+				_suggestGlass = base::unique_qptr<Ui::RpWidget>(
+					Ui::CreateChild<Ui::RpWidget>(this));
+				_suggestGlass->setAttribute(Qt::WA_TransparentForMouseEvents);
+				_suggestGlass->paintOn([=](QPainter &p) {
+					const auto panel = _suggestGlass->geometry();
+					p.save();
+					p.translate(-panel.topLeft());
+					paintLiquidGlass(
+						p,
+						panel,
+						panel,
+						st::historyComposeAreaBg->c,
+						kComposerGlassRadius);
+					if (_suggestOptions) {
+						_suggestOptions->paintBar(
+							p,
+							panel.x(),
+							panel.y(),
+							width());
+					}
+					p.restore();
+				});
+			}
+			_suggestGlass->setGeometry(bar);
+			_suggestGlass->show();
+			_suggestGlass->raise();
+			_composeControls->raisePanels();
+		} else if (_suggestGlass) {
+			_suggestGlass->hide();
+		}
+	} else if (_suggestGlass) {
+		_suggestGlass->hide();
+	}
+
+	_cornerButtons.setBottomOffset(composerPadding);
 	_cornerButtons.updatePositions();
 	_pullToNext->updateGeometry();
 	if (_membersDropdown) {
@@ -4984,7 +5109,9 @@ void ChatWidget::updateSubsectionTabsGeometry() {
 		return;
 	}
 	const auto subsectionTabsTop = _topBar->bottomNoMargins();
-	const auto scrollBottom = _scroll->y() + _scroll->height();
+	const auto scrollBottom = _scroll->y()
+		+ _scroll->height()
+		- composerOverlayHeight();
 	const auto areaHeight = scrollBottom
 		+ _subsectionTabs->bottomSkip()
 		- subsectionTabsTop;
@@ -4994,6 +5121,174 @@ void ChatWidget::updateSubsectionTabsGeometry() {
 
 bool ChatWidget::contentOverlapped(const QRect &globalRect) {
 	return _composeControls->overlaps(globalRect);
+}
+
+int ChatWidget::composerOverlayHeight() const {
+	if (!_composeControls
+		|| isChoosingTheme()
+		|| _bottom->contentHeight() > 0) {
+		return 0;
+	}
+	auto result = _composeControls->heightCurrent();
+	if (_suggestOptions) {
+		result += st::historyReplyHeight;
+	}
+	return std::max(result, 0);
+}
+
+int ChatWidget::listBottomPadding() const {
+	return composerOverlayHeight();
+}
+
+int ChatWidget::listTopPadding() const {
+	if (!_topBar || !_topControls) {
+		return 0;
+	}
+	return _topBar->bottomNoMargins()
+		+ (_subsectionTabs ? _subsectionTabs->topSkip() : 0)
+		+ _topControls->height();
+}
+
+void ChatWidget::updateGlassOverlays() {
+	_glassUpdateScheduled = false;
+	if (_capturingGlass) {
+		return;
+	}
+	_topBar->update();
+	if (_composeControls) {
+		_composeControls->updateBackground();
+	}
+	if (_suggestGlass) {
+		_suggestGlass->update();
+	}
+}
+
+void ChatWidget::scheduleGlassOverlaysUpdate() {
+	if (_glassUpdateScheduled) {
+		return;
+	}
+	_glassUpdateScheduled = true;
+	crl::on_main(this, [=] {
+		if (_glassUpdateScheduled) {
+			updateGlassOverlays();
+		}
+	});
+}
+
+void ChatWidget::paintLiquidGlass(
+		QPainter &p,
+		QRect panel,
+		QRect clip,
+		QColor tint,
+		int radius) {
+	const auto visible = panel.intersected(clip);
+	if (visible.isEmpty() || !width() || !height()) {
+		return;
+	}
+	const auto ratio = style::DevicePixelRatio();
+	const auto expanded = visible
+		.adjusted(
+			-kGlassBlurRadius,
+			-kGlassBlurRadius,
+			kGlassBlurRadius,
+			kGlassBlurRadius)
+		.intersected(rect());
+	if (expanded.isEmpty()) {
+		return;
+	}
+
+	auto image = QImage(
+		expanded.size() * ratio,
+		QImage::Format_ARGB32_Premultiplied);
+	image.setDevicePixelRatio(ratio);
+	image.fill(st::windowBg->c);
+	{
+		auto bp = QPainter(&image);
+		bp.translate(-expanded.topLeft());
+		const auto fillHeight = controller()->content()->height();
+		const auto fromy = controller()->content()->backgroundFromY();
+		auto bgClip = expanded;
+		if (fromy) {
+			bp.translate(0, fromy);
+			bgClip.translate(0, -fromy);
+		}
+		if (_theme) {
+			SectionWidget::PaintBackground(
+				bp,
+				_theme.get(),
+				QSize(width(), fillHeight),
+				bgClip,
+				controller()->isGifPausedAtLeastFor(
+					Window::GifPauseReason::Any));
+		}
+		if (_inner) {
+			const auto listPos = _inner->mapTo(this, QPoint());
+			const auto source = expanded.translated(-listPos)
+				.intersected(_inner->rect());
+			if (!source.isEmpty()) {
+				_capturingGlass = true;
+				const auto guard = gsl::finally([=] {
+					_capturingGlass = false;
+					if (_inner) {
+						_inner->setBackdropCapture(false);
+					}
+				});
+				_inner->setBackdropCapture(true);
+				RenderWidget(
+					bp,
+					_inner.data(),
+					listPos + source.topLeft(),
+					QRegion(source),
+					QWidget::DrawChildren | QWidget::IgnoreMask);
+			}
+		}
+	}
+	image = Images::BlurLargeImage(
+		std::move(image),
+		kGlassBlurRadius * ratio);
+	ApplyGlassSaturation(image, kGlassSaturation);
+
+	const auto light = (tint.lightness() > 127);
+	p.save();
+	auto shape = QPainterPath();
+	shape.addRoundedRect(panel, radius, radius);
+	p.setClipPath(shape, Qt::IntersectClip);
+	p.drawImage(expanded.topLeft(), image);
+
+	auto tinted = tint;
+	tinted.setAlpha(light ? 184 : 178);
+	p.fillRect(panel, tinted);
+
+	const auto sheenHeight = std::min(12, panel.height());
+	if (sheenHeight > 0) {
+		auto sheen = QLinearGradient(
+			panel.topLeft(),
+			QPoint(panel.left(), panel.top() + sheenHeight));
+		sheen.setColorAt(0., QColor(255, 255, 255, light ? 150 : 30));
+		sheen.setColorAt(1., QColor(255, 255, 255, 0));
+		p.fillRect(
+			QRect(panel.left(), panel.top(), panel.width(), sheenHeight),
+			sheen);
+	}
+	const auto reflectionHeight = std::min(8, panel.height());
+	if (reflectionHeight > 0) {
+		auto reflection = QLinearGradient(
+			QPoint(panel.left(), panel.bottom()),
+			QPoint(panel.left(), panel.bottom() - reflectionHeight));
+		reflection.setColorAt(0., QColor(255, 255, 255, light ? 90 : 14));
+		reflection.setColorAt(1., QColor(255, 255, 255, 0));
+		p.fillRect(
+			QRect(
+				panel.left(),
+				panel.bottom() - reflectionHeight + 1,
+				panel.width(),
+				reflectionHeight),
+			reflection);
+	}
+	p.setPen(QPen(QColor(255, 255, 255, light ? 51 : 8), 1));
+	p.setBrush(Qt::NoBrush);
+	p.drawRoundedRect(panel.adjusted(0, 0, -1, -1), radius, radius);
+	p.restore();
 }
 
 QRect ChatWidget::suggestOptionsBarRect() const {
@@ -5015,17 +5310,11 @@ void ChatWidget::paintEvent(QPaintEvent *e) {
 		return;
 	}
 
-	const auto aboveHeight = _topBar->height();
-	const auto bg = e->rect().intersected(
-		QRect(0, aboveHeight, width(), height() - aboveHeight));
-	SectionWidget::PaintBackground(controller(), _theme.get(), this, bg);
-
-	const auto bar = suggestOptionsBarRect();
-	if (!bar.isEmpty()) {
-		auto p = QPainter(this);
-		p.fillRect(myrtlrect(bar), st::historyReplyBg);
-		_suggestOptions->paintBar(p, bar.x(), bar.y(), width());
-	}
+	SectionWidget::PaintBackground(
+		controller(),
+		_theme.get(),
+		this,
+		e->rect());
 }
 
 void ChatWidget::mousePressEvent(QMouseEvent *e) {
@@ -5062,6 +5351,7 @@ void ChatWidget::onScroll() {
 		_lastUserScrolled = crl::now();
 	}
 	updateInnerVisibleArea();
+	scheduleGlassOverlaysUpdate();
 }
 
 void ChatWidget::scrollToCurrentVoiceMessage(

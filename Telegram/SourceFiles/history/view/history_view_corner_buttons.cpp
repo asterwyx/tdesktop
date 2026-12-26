@@ -532,6 +532,10 @@ void CornerButtons::updateJumpDownVisibility(std::optional<int> counter) {
 	}
 }
 
+void CornerButtons::setBottomOffset(int offset) {
+	_bottomOffset = std::max(offset, 0);
+}
+
 void CornerButtons::updatePositions() {
 	const auto checkVisibility = [](CornerButton &button) {
 		const auto shouldBeHidden = !button.shown
@@ -550,6 +554,7 @@ void CornerButtons::updatePositions() {
 		+ 2 * st::historyToDownPosition.x();
 	_column.resize(columnWidth, _parent->height());
 	_column.moveToRight(0, 0, _parent->width());
+	const auto bottom = std::max(_parent->height() - _bottomOffset, 0);
 
 	const auto historyDownShown = shown(_down);
 	const auto unreadMentionsShown = shown(_mentions);
@@ -564,7 +569,7 @@ void CornerButtons::updatePositions() {
 			historyDownShown);
 		_down.widget->moveToRight(
 			st::historyToDownPosition.x(),
-			_parent->height() - top);
+			bottom - top);
 	}
 	{
 		const auto right = anim::interpolate(
@@ -575,7 +580,7 @@ void CornerButtons::updatePositions() {
 			0,
 			_down.widget->height() + skip,
 			historyDownShown);
-		const auto top = _parent->height()
+		const auto top = bottom
 			- _mentions.widget->height()
 			- st::historyToDownPosition.y()
 			- shift;
@@ -594,7 +599,7 @@ void CornerButtons::updatePositions() {
 			0,
 			_mentions.widget->height() + skip,
 			unreadMentionsShown);
-		const auto top = _parent->height()
+		const auto top = bottom
 			- _reactions.widget->height()
 			- st::historyToDownPosition.y()
 			- shift;
@@ -617,7 +622,7 @@ void CornerButtons::updatePositions() {
 				0,
 				_reactions.widget->height() + skip,
 				unreadReactionsShown);
-		const auto top = _parent->height()
+		const auto top = bottom
 			- _pollVotes.widget->height()
 			- st::historyToDownPosition.y()
 			- shift;
@@ -644,7 +649,7 @@ void CornerButtons::updatePositions() {
 				0,
 				_pollVotes.widget->height() + skip,
 				unreadPollVotesShown);
-		const auto top = _parent->height()
+		const auto top = bottom
 			- _stash.widget->height()
 			- st::historyToDownPosition.y()
 			- shift;

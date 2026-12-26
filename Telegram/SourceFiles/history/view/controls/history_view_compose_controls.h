@@ -154,6 +154,7 @@ struct ComposeControlsDescriptor {
 	Fn<SuggestOptions()> currentSuggest;
 	Fn<void(QString)> processShortcut;
 	Fn<bool(int)> moderateKeyActivateCallback;
+	Fn<void(QPainter&, QRect, QRect)> paintBackground;
 
 	rpl::producer<bool> suggestPostToggleShown;
 	rpl::producer<bool> suggestPostToggleActive;
@@ -196,6 +197,7 @@ public:
 	void move(int x, int y);
 	void resizeToWidth(int width);
 	void setAutocompleteBoundingRect(QRect rect);
+	void updateBackground();
 	[[nodiscard]] rpl::producer<int> height() const;
 	[[nodiscard]] int heightCurrent() const;
 	[[nodiscard]] int fieldHeightCurrent() const;
@@ -574,6 +576,7 @@ private:
 	const not_null<Ui::RpWidget*> _parent;
 	const not_null<QWidget*> _panelsParent;
 	const std::shared_ptr<ChatHelpers::Show> _show;
+	const Fn<void(QPainter&, QRect, QRect)> _paintBackground;
 	const not_null<Main::Session*> _session;
 
 	Window::SessionController * const _regularWindow = nullptr;

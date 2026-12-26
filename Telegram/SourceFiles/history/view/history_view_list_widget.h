@@ -258,6 +258,8 @@ public:
 	virtual bool listShowForumThreadBars() const { return false; }
 	virtual AboutView *listAboutView() { return nullptr; }
 	virtual bool listInvertedOrder() { return false; }
+	virtual int listTopPadding() const { return 0; }
+	virtual int listBottomPadding() const { return 0; }
 
 };
 
@@ -608,6 +610,7 @@ public:
 	void setAboutView(AboutView *view);
 	void aboutViewReplaced(const Element *was);
 	void updateSize();
+	void setBackdropCapture(bool value);
 	void overrideChatMode(std::optional<ElementChatMode> mode);
 
 	// Accessibility.
@@ -1094,6 +1097,7 @@ private:
 	std::unique_ptr<TranslateTracker> _translateTracker;
 	std::unique_ptr<ReadMetricsTracker> _readMetricsTracker;
 	bool _readMetricsStale = false;
+	bool _backdropCapture = false;
 
 	int _minHeight = 0;
 	int _visibleTop = 0;

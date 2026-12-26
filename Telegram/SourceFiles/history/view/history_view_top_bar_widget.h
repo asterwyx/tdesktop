@@ -76,6 +76,7 @@ public:
 	void finishAnimating();
 	void showSelected(SelectedState state);
 	[[nodiscard]] bool showSelectedState() const;
+	void setBackgroundPainter(Fn<void(QPainter&, QRect)> painter);
 	rpl::producer<bool> membersShowAreaActive() const {
 		return _membersShowAreaActive.events();
 	}
@@ -274,6 +275,7 @@ private:
 	int _rightTaken = 0;
 	float64 _titleShownRatio = 1.;
 	bool _animatingMode = false;
+	Fn<void(QPainter&, QRect)> _backgroundPainter;
 	std::unique_ptr<Ui::InfiniteRadialAnimation> _connecting;
 
 	SendActionPainter *_sendAction = nullptr;

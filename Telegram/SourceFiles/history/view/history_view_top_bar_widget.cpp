@@ -533,6 +533,11 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 	}
 	updateConnectingState();
 	auto p = QPainter(this);
+	if (_backgroundPainter) {
+		_backgroundPainter(p, e->rect());
+	} else {
+		p.fillRect(QRect(0, 0, width(), st::topBarHeight), st::topBarBg);
+	}
 
 	const auto selectedButtonsTop = countSelectedButtonsTop(
 		_selectedShown.value(showSelectedActions() ? 1. : 0.));
@@ -541,11 +546,18 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 		: -st::topBarHeight;
 	const auto slidingTop = std::max(selectedButtonsTop, searchFieldTop);
 
-	p.fillRect(QRect(0, 0, width(), st::topBarHeight), st::topBarBg);
 	if (slidingTop < 0) {
 		p.translate(0, slidingTop + st::topBarHeight);
 		paintTopBar(p);
 	}
+}
+
+void TopBarWidget::setBackgroundPainter(Fn<void(QPainter&, QRect)> painter) {
+	_backgroundPainter = std::move(painter);
+	setAttribute(
+		Qt::WA_OpaquePaintEvent,
+		!_animatingMode && !_backgroundPainter);
+	update();
 }
 
 void TopBarWidget::paintTopBar(QPainter &p) {
@@ -1346,7 +1358,9 @@ void TopBarWidget::finishAnimating() {
 void TopBarWidget::setAnimatingMode(bool enabled) {
 	if (_animatingMode != enabled) {
 		_animatingMode = enabled;
-		setAttribute(Qt::WA_OpaquePaintEvent, !_animatingMode);
+		setAttribute(
+			Qt::WA_OpaquePaintEvent,
+			!_animatingMode && !_backgroundPainter);
 		finishAnimating();
 	} else if (!enabled) {
 		finishAnimating();

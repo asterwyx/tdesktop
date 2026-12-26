@@ -763,11 +763,13 @@ PullToNextChannel::PullToNextChannel(
 	not_null<Ui::RpWidget*> parent,
 	not_null<Ui::ElasticScroll*> scroll,
 	not_null<Window::SessionController*> controller,
-	Fn<bool()> loadedAtBottom)
+	Fn<bool()> loadedAtBottom,
+	Fn<int()> bottomOffset)
 : _parent(parent)
 , _scroll(scroll)
 , _controller(controller)
 , _loadedAtBottom(std::move(loadedAtBottom))
+, _bottomOffset(std::move(bottomOffset))
 , _indicator(base::make_unique_q<Indicator>(
 	scroll,
 	controller->chatStyle(),
@@ -1050,9 +1052,10 @@ bool PullToNextChannel::hintVisible() const {
 
 void PullToNextChannel::updateGeometry() {
 	const auto height = st::historyPullNextMaxHeight;
+	const auto bottomOffset = _bottomOffset ? std::max(_bottomOffset(), 0) : 0;
 	_indicator->setGeometry(
 		0,
-		_scroll->height() - height,
+		_scroll->height() - bottomOffset - height,
 		_scroll->width(),
 		height);
 	_indicator->raise();
