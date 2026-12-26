@@ -3037,6 +3037,10 @@ void ListWidget::updateSize() {
 	_resizePending = false;
 }
 
+void ListWidget::setBackdropCapture(bool value) {
+	_backdropCapture = value;
+}
+
 void ListWidget::resizeToWidth(int newWidth, int minHeight) {
 	if (width() != newWidth && _overlayHost) {
 		_overlayHost->hide();
@@ -3516,16 +3520,19 @@ void ListWidget::checkActivation() {
 }
 
 void ListWidget::paintEvent(QPaintEvent *e) {
-	const auto overlapped = _delegate->listIgnorePaintEvent(this, e);
-	if (_readMetricsTracker) {
+	const auto capturing = _backdropCapture;
+	const auto overlapped = !capturing
+		&& _delegate->listIgnorePaintEvent(this, e);
+	if (_readMetricsTracker && !capturing) {
 		_readMetricsTracker->setScreenActive(countingReads());
 	}
 	if (overlapped) {
 		return;
-	} else if (_translateTracker) {
+	} else if (_translateTracker && !capturing) {
 		_translateTracker->startBunch();
 	}
-	const auto metricsStale = _readMetricsTracker
+	const auto metricsStale = !capturing
+		&& _readMetricsTracker
 		&& base::take(_readMetricsStale);
 	if (metricsStale) {
 		_readMetricsTracker->startBatch(_visibleTop, _visibleBottom);
@@ -3534,11 +3541,11 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 	auto readContents = base::flat_set<not_null<HistoryItem*>>();
 	auto startEffects = base::flat_set<not_null<const Element*>>();
 	auto startInteractions = base::flat_set<not_null<const Element*>>();
-	const auto markingAsViewed = markingMessagesRead();
-	const auto markingContentRead = markingContentsRead();
+	const auto markingAsViewed = !capturing && markingMessagesRead();
+	const auto markingContentRead = !capturing && markingContentsRead();
 	const auto interactionsWindow = controllerOrNull();
 	const auto guard = gsl::finally([&] {
-		if (_translateTracker) {
+		if (!capturing && _translateTracker) {
 			_delegate->listAddTranslatedItems(_translateTracker.get());
 			_translateTracker->finishBunch();
 		}
@@ -3562,7 +3569,9 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 		if (!readContents.empty() && markingContentRead) {
 			_delegate->listMarkContentsRead(readContents);
 		}
-		_userpicsCache.clear();
+		if (!capturing) {
+			_userpicsCache.clear();
+		}
 	});
 
 	auto p = QPainter(this);
@@ -3621,7 +3630,7 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 		_delegate->listPaintEmpty(p, context);
 		return;
 	}
-	if (_reactionsManager) {
+	if (_reactionsManager && !capturing) {
 		_reactionsManager->startEffectsCollection();
 	}
 
@@ -3670,11 +3679,11 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 			context.messageSelection = selection.messageSelection;
 			context.highlight = _highlighter.state(item);
 			view->draw(p, context);
-			if (view == keptToPaint) {
+			if (!capturing && view == keptToPaint) {
 				markKeptPainted();
 			}
 		}
-		if (_translateTracker) {
+		if (_translateTracker && !capturing) {
 			_translateTracker->add(view);
 		}
 		if (metricsStale && height > 0) {
@@ -3701,7 +3710,7 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 				: isUnread
 				? unreadShown()
 				: yShown(top + height / 2));
-		if (markShown) {
+		if (!capturing && markShown) {
 			if (isSponsored) {
 				session->sponsoredMessages().view(item->fullId());
 			} else if (isUnread) {
@@ -3737,11 +3746,13 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 				readContents.insert(item);
 			}
 		}
-		session->data().reactions().poll(item, context.now);
-		if (item->hasUnpaidContent()) {
+		if (!capturing) {
+			session->data().reactions().poll(item, context.now);
+		}
+		if (!capturing && item->hasUnpaidContent()) {
 			session->api().views().pollExtendedMedia(item);
 		}
-		if (_reactionsManager) {
+		if (_reactionsManager && !capturing) {
 			_reactionsManager->recordCurrentReactionEffect(
 				item->fullId(),
 				QPoint(0, top));
@@ -3786,12 +3797,14 @@ void ListWidget::paintUserpics(
 				item->id.bare);
 			if (shift) {
 				p.translate(shift, 0);
-				update(
-					QRect(
-						st::historyPhotoLeft + std::min(shift, 0),
-						userpicTop,
-						st::msgPhotoSize + std::abs(shift),
-						st::msgPhotoSize));
+				if (!_backdropCapture) {
+					update(
+						QRect(
+							st::historyPhotoLeft + std::min(shift, 0),
+							userpicTop,
+							st::msgPhotoSize + std::abs(shift),
+							st::msgPhotoSize));
+				}
 			}
 			if (const auto from = view->displayFrom()) {
 				Dialogs::Ui::PaintUserpic(
@@ -6233,18 +6246,20 @@ AboutView *ListWidget::aboutView() const {
 
 int ListWidget::countBottomPadding() const {
 	const auto about = aboutView();
-	return (about && about->view() && !about->aboveHistory())
+	const auto base = (about && about->view() && !about->aboveHistory())
 		? std::max(st::historyPaddingBottom, about->height)
 		: st::historyPaddingBottom;
+	return base + _delegate->listBottomPadding();
 }
 
 int ListWidget::countItemsTop() const {
 	const auto full = _itemsHeight
 		+ collapseGapsTotal()
 		+ countBottomPadding();
-	const auto result = std::max(
+	auto result = std::max(
 		(_minHeight > full) ? (_minHeight - full) : 0,
-		keptRoom());
+		_delegate->listTopPadding());
+	result = std::max(result, keptRoom());
 	const auto about = aboutView();
 	return (about && about->view() && about->aboveHistory())
 		? std::max(result, about->height)

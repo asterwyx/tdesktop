@@ -263,6 +263,8 @@ public:
 		PeerId userpicPeerId) override;
 	PreviewDestination listSendDestination() override;
 	Ui::ElasticScroll *listScrollArea() const override;
+	int listTopPadding() const override;
+	int listBottomPadding() const override;
 	bool listShowForumThreadBars() const override;
 
 	// CornerButtonsDelegate delegate.
@@ -340,6 +342,14 @@ private:
 	void sublistDestroyed();
 	void unreadCountUpdated();
 	void updateInnerVisibleArea();
+	[[nodiscard]] int composerOverlayHeight() const;
+	void paintLiquidGlass(
+		QPainter &p,
+		QRect panel,
+		QRect clip,
+		QColor tint,
+		int radius);
+	void updateGlassOverlays();
 	void updateControlsGeometry();
 	void updateAdaptiveLayout();
 	void saveHistoryScrollState(const ListMemento &state);
@@ -535,6 +545,7 @@ private:
 	void updateSubsectionTabsGeometry();
 	void setupEmptyPainter();
 	void refreshAboutView(bool force = false);
+	void scheduleGlassOverlaysUpdate();
 	void checkSuggestToGigagroup();
 	void showAboutTopPromotion();
 	void showInfoTooltip(
@@ -600,6 +611,7 @@ private:
 	rpl::variable<bool> _botCommandStartExtraGuard = true;
 	rpl::variable<QString> _botKeyboardPlaceholder;
 	std::unique_ptr<SuggestOptionsBar> _suggestOptions;
+	base::unique_qptr<Ui::RpWidget> _suggestGlass;
 	std::unique_ptr<ComposeControls> _composeControls;
 	std::unique_ptr<ComposeSearch> _composeSearch;
 	std::unique_ptr<HistoryView::BottomControls> _bottom;
@@ -640,6 +652,9 @@ private:
 
 	Ui::Controls::SwipeContextData _gestureHorizontal;
 	Ui::Controls::SwipeBackResult _swipeBackData;
+	bool _capturingGlass = false;
+	bool _glassUpdateScheduled = false;
+	int _lastListPadding = -1;
 
 	SendPaymentHelper _sendPayment;
 	base::has_weak_ptr _editPaymentGuard;

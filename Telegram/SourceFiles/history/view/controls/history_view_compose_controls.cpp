@@ -207,7 +207,8 @@ public:
 	FieldHeader(
 		QWidget *parent,
 		std::shared_ptr<ChatHelpers::Show> show,
-		Fn<bool()> hasSendText);
+		Fn<bool()> hasSendText,
+		bool transparentBackground);
 
 	void setHistory(const SetHistoryArgs &args);
 	void updateTopicRootId(MsgId topicRootId);
@@ -305,6 +306,7 @@ private:
 
 	const std::shared_ptr<ChatHelpers::Show> _show;
 	const Fn<bool()> _hasSendText;
+	const bool _transparentBackground = false;
 
 	History *_history = nullptr;
 	MsgId _topicRootId = 0;
@@ -357,10 +359,12 @@ private:
 FieldHeader::FieldHeader(
 	QWidget *parent,
 	std::shared_ptr<ChatHelpers::Show> show,
-	Fn<bool()> hasSendText)
+	Fn<bool()> hasSendText,
+	bool transparentBackground)
 : RpWidget(parent)
 , _show(std::move(show))
 , _hasSendText(std::move(hasSendText))
+, _transparentBackground(transparentBackground)
 , _forwardPanel(
 	std::make_unique<ForwardPanel>([=] { customEmojiRepaint(); }))
 , _data(&_show->session().data())
@@ -408,7 +412,9 @@ void FieldHeader::init() {
 	) | rpl::on_next([=] {
 		auto p = QPainter(this);
 		const auto paused = _show->paused(Window::GifPauseReason::Any);
-		p.fillRect(rect(), st::historyComposeAreaBg);
+		if (!_transparentBackground) {
+			p.fillRect(rect(), st::historyComposeAreaBg);
+		}
 
 		const auto position = st::historyReplyIconPosition;
 		if (_suggestOptions) {
@@ -1242,6 +1248,7 @@ ComposeControls::ComposeControls(
 	? descriptor.panelsParent
 	: _parent.get())
 , _show(std::move(descriptor.show))
+, _paintBackground(std::move(descriptor.paintBackground))
 , _session(&_show->session())
 , _regularWindow(descriptor.regularWindow)
 , _ownedSelector((_regularWindow && _features.commonTabbedPanel)
@@ -1319,7 +1326,8 @@ ComposeControls::ComposeControls(
 , _header(std::make_unique<FieldHeader>(
 	_wrap.get(),
 	_show,
-	[=] { return _field->isVisible() && HasSendText(_field); }))
+	[=] { return _field->isVisible() && HasSendText(_field); },
+	_paintBackground != nullptr))
 , _voiceRecordBar(std::make_unique<VoiceRecordBar>(
 	_wrap.get(),
 	Controls::VoiceRecordBarDescriptor{
@@ -1342,6 +1350,9 @@ ComposeControls::ComposeControls(
 , _saveCloudDraftTimer([=] { saveCloudDraft(); }) {
 	if (_st.radius > 0) {
 		_backgroundRect.emplace(_st.radius, _st.bg);
+	}
+	if (_paintBackground) {
+		_richDraftPreview->setTransparentBackground(true);
 	}
 	rpl::combine(
 		replyingToMessageValue(),
@@ -1802,6 +1813,13 @@ void ComposeControls::resizeToWidth(int width) {
 void ComposeControls::setAutocompleteBoundingRect(QRect rect) {
 	if (_autocomplete) {
 		_autocomplete->setBoundings(rect);
+	}
+}
+
+void ComposeControls::updateBackground() {
+	_wrap->update();
+	if (_writeRestricted) {
+		_writeRestricted->update();
 	}
 }
 
@@ -2552,6 +2570,10 @@ void ComposeControls::showFinished() {
 }
 
 void ComposeControls::raisePanels() {
+	_wrap->raise();
+	if (_writeRestricted) {
+		_writeRestricted->raise();
+	}
 	if (_aiTooltipManager) {
 		_aiTooltipManager->showFinished();
 	}
@@ -6225,6 +6247,10 @@ void ComposeControls::updateAttachBotsMenu() {
 }
 
 void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
+	if (_paintBackground) {
+		_paintBackground(p, full, clip);
+		return;
+	}
 	if (_backgroundRect) {
 		auto hq = PainterHighQualityEnabler(p);
 		p.setBrush(_st.bg);

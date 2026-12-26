@@ -92,6 +92,7 @@ public:
 	void updateVisibility(Type type, bool shown);
 	void updateUnreadThingsVisibility();
 	void updateJumpDownVisibility(std::optional<int> counter = {});
+	void setBottomOffset(int offset);
 	void updatePositions();
 
 	[[nodiscard]] rpl::producer<> stashClicks() const;
@@ -154,6 +155,7 @@ private:
 	QVector<FullMsgId> _replyReturns;
 
 	bool _replyReturnStarted = false;
+	int _bottomOffset = 0;
 
 };
 
